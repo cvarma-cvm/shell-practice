@@ -1,72 +1,242 @@
 
 #!/bin/bash
 
-# ==========================================
-# STEP 1: Check root access  (CHATGPT SCRIPT)
-# ==========================================
+# ==================================================
+# STEP 1: CHECK ROOT ACCESS
+# ==================================================
 
 if [ "$EUID" -ne 0 ]; then
     echo "ERROR: Please run this script with root access."
     exit 1
 fi
 
-echo "You are running with root access."
-echo "=========================================="
+echo "Running with root access..."
+echo "=================================================="
 
 
-# ==========================================
-# STEP 2: Function to install applications
-# ==========================================
+# ==================================================
+# STEP 2: MYSQL REPOSITORY CONFIGURATION
+# ==================================================
 
-INSTALL_APP() {
+MYSQL_REPO_ID="mysql-9.7-lts-community"
+MYSQL_REPO_RPM="https://dev.mysql.com/get/mysql97-community-release-el9-1.noarch.rpm"
 
-    APP_NAME="$1"
+# This function checks and configures the MySQL repository
 
-    echo "Checking whether $APP_NAME is installed..."
+CONFIGURE_MYSQL_REPO() {
 
-    # Check whether the application is already installed
-    if dnf list installed "$APP_NAME" &>/dev/null; then
+    echo "Checking if MySQL repository is available..."
 
-        echo "$APP_NAME is already installed. Nothing to do."
+    # Check whether the MySQL repository is already enabled
+    if dnf repolist --enabled 2>/dev/null | grep -q "$MYSQL_REPO_ID"; then
+
+        echo "MySQL repository is already configured."
 
     else
 
-        echo "$APP_NAME is not installed. Installing now..."
+        echo "MySQL repository is not enabled."
 
-        # Install the application and check the result
-        if dnf install "$APP_NAME" -y; then
+        # Check whether the repository is already configured but disabled
+        if ! dnf repolist --all 2>/dev/null | grep -q "$MYSQL_REPO_ID"; then
 
-            echo "Installing $APP_NAME ... SUCCESS"
+            echo "MySQL repository is not available."
+            echo "Configuring MySQL repository now..."
 
-        else
+            if ! dnf install -y "$MYSQL_REPO_RPM"; then
+                echo "MySQL repository configuration FAILED."
+                return 1
+            fi
 
-            echo "Installing $APP_NAME ... FAILURE"
-            echo "Stopping the script."
+        fi
 
-            exit 1
+        # Install config-manager prerequisite if required
+        echo "Checking repository configuration prerequisites..."
 
+        if ! dnf config-manager --help &>/dev/null; then
+
+            echo "Installing dnf-plugins-core..."
+
+            if ! dnf install -y dnf-plugins-core; then
+                echo "Failed to install repository prerequisites."
+                return 1
+            fi
+
+        fi
+
+        # Enable MySQL repository
+        if ! dnf config-manager --set-enabled "$MYSQL_REPO_ID"; then
+            echo "Failed to enable MySQL repository."
+            return 1
         fi
 
     fi
 
-    echo "------------------------------------------"
+    # Final repository verification
+    if dnf repolist --enabled 2>/dev/null | grep -q "$MYSQL_REPO_ID"; then
+
+        echo "MySQL repository configured successfully."
+        return 0
+
+    else
+
+        echo "MySQL repository is still unavailable."
+        return 1
+
+    fi
 }
 
 
-# ==========================================
-# STEP 3: Install required applications
-# ==========================================
+# ==================================================
+# STEP 3: FUNCTION TO INSTALL MYSQL SERVER
+# ==================================================
 
-INSTALL_APP "mysql"
+INSTALL_MYSQL() {
 
-INSTALL_APP "python3"
+    echo ""
+    echo "Checking MySQL installation..."
 
-INSTALL_APP "nginx"
+    # Check if MySQL Server is already installed
+    if rpm -q mysql-community-server &>/dev/null || \
+       rpm -q mysql-server &>/dev/null; then
+
+        echo "MySQL is already installed."
+        MYSQL_STATUS="SUCCESS"
+        return
+
+    fi
+
+    echo "MySQL is not installed."
+
+    # Configure repository
+    if CONFIGURE_MYSQL_REPO; then
+
+        echo "Repos configured. Installing MySQL..."
+
+        if dnf install -y mysql-community-server; then
+
+            echo "MySQL installation SUCCESS."
+            MYSQL_STATUS="SUCCESS"
+
+        else
+
+            echo "MySQL installation FAILED."
+            MYSQL_STATUS="FAILED"
+
+        fi
+
+    else
+
+        echo "Cannot install MySQL because repository configuration failed."
+        MYSQL_STATUS="FAILED"
+
+    fi
+}
 
 
-# ==========================================
-# STEP 4: Final message
-# ==========================================
+# ==================================================
+# STEP 4: GENERIC FUNCTION FOR OS REPOSITORY APPS
+# ==================================================
 
-echo "All applications have been checked successfully."
+INSTALL_OS_APP() {
+
+    APP_NAME="$1"
+    PACKAGE_NAME="$2"
+
+    echo ""
+    echo "Checking $APP_NAME installation..."
+
+    # Check whether application is already installed
+    if rpm -q "$PACKAGE_NAME" &>/dev/null; then
+
+        echo "$APP_NAME is already installed."
+        APP_STATUS="SUCCESS"
+        return
+
+    fi
+
+    echo "$APP_NAME is not installed."
+
+    # Check whether OS repositories are available
+    echo "Checking if $APP_NAME repository is available..."
+
+    if ! dnf repolist --enabled &>/dev/null; then
+
+        echo "Unable to access enabled repositories."
+        echo "$APP_NAME installation FAILED."
+        APP_STATUS="FAILED"
+        return
+
+    fi
+
+    echo "Repositories are available."
+    echo "Installing $APP_NAME..."
+
+    # Install application
+    if dnf install -y "$PACKAGE_NAME"; then
+
+        echo "$APP_NAME installation SUCCESS."
+        APP_STATUS="SUCCESS"
+
+    else
+
+        echo "$APP_NAME installation FAILED."
+        APP_STATUS="FAILED"
+
+    fi
+}
+
+
+# ==================================================
+# STEP 5: INSTALL MYSQL
+# ==================================================
+
+INSTALL_MYSQL
+
+
+# ==================================================
+# STEP 6: INSTALL PYTHON3
+# ==================================================
+
+INSTALL_OS_APP "Python3" "python3"
+
+PYTHON_STATUS="$APP_STATUS"
+
+
+# ==================================================
+# STEP 7: INSTALL NGINX
+# ==================================================
+
+INSTALL_OS_APP "Nginx" "nginx"
+
+NGINX_STATUS="$APP_STATUS"
+
+
+# ==================================================
+# STEP 8: FINAL INSTALLATION SUMMARY
+# ==================================================
+
+echo ""
+echo "=================================================="
+echo "           INSTALLATION SUMMARY"
+echo "=================================================="
+
+if [ "$MYSQL_STATUS" = "SUCCESS" ]; then
+    echo "MySQL is installed successfully."
+else
+    echo "MySQL installation failed."
+fi
+
+if [ "$PYTHON_STATUS" = "SUCCESS" ]; then
+    echo "Python3 is installed successfully."
+else
+    echo "Python3 installation failed."
+fi
+
+if [ "$NGINX_STATUS" = "SUCCESS" ]; then
+    echo "Nginx is installed successfully."
+else
+    echo "Nginx installation failed."
+fi
+
+echo "=================================================="
 echo "Script execution completed."
