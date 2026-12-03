@@ -1,0 +1,72 @@
+
+#!/bin/bash
+
+# ==========================================
+# STEP 1: Check root access  (CHATGPT SCRIPT)
+# ==========================================
+
+if [ "$EUID" -ne 0 ]; then
+    echo "ERROR: Please run this script with root access."
+    exit 1
+fi
+
+echo "You are running with root access."
+echo "=========================================="
+
+
+# ==========================================
+# STEP 2: Function to install applications
+# ==========================================
+
+INSTALL_APP() {
+
+    APP_NAME="$1"
+
+    echo "Checking whether $APP_NAME is installed..."
+
+    # Check whether the application is already installed
+    if dnf list installed "$APP_NAME" &>/dev/null; then
+
+        echo "$APP_NAME is already installed. Nothing to do."
+
+    else
+
+        echo "$APP_NAME is not installed. Installing now..."
+
+        # Install the application and check the result
+        if dnf install "$APP_NAME" -y; then
+
+            echo "Installing $APP_NAME ... SUCCESS"
+
+        else
+
+            echo "Installing $APP_NAME ... FAILURE"
+            echo "Stopping the script."
+
+            exit 1
+
+        fi
+
+    fi
+
+    echo "------------------------------------------"
+}
+
+
+# ==========================================
+# STEP 3: Install required applications
+# ==========================================
+
+INSTALL_APP "mysql"
+
+INSTALL_APP "python3"
+
+INSTALL_APP "nginx"
+
+
+# ==========================================
+# STEP 4: Final message
+# ==========================================
+
+echo "All applications have been checked successfully."
+echo "Script execution completed."
